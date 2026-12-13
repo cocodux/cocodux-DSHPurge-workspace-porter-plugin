@@ -10,7 +10,7 @@
 import { constants, createGzip, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { createWriteStream } from 'node:fs'
 import fsp from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { createEngine, FORMAT, FORMAT_VERSION, projectKeyOf } from '../engine.js'
@@ -26,7 +26,8 @@ const ROOT = join(tmpdir(), 'dsh-porter-remap-test')
 await fsp.rm(ROOT, { recursive: true, force: true })
 await fsp.mkdir(ROOT, { recursive: true })
 
-const SOURCE_PATH = '/home/source/Test'
+// 用「父目录 /home 存在但不可写、这个用户不存在」来模拟另一台 VPS
+const SOURCE_PATH = '/home/definitely-no-such-user/Test'
 const TARGET_PATH = join(ROOT, 'target/Test')
 const SESSION_ID = 'session-remap-1'
 const SESSION_BUCKET = projectKeyOf(SOURCE_PATH)
@@ -178,16 +179,20 @@ if (logExists) {
   check('日志 header 的 cwd 已改写', cwd === TARGET_PATH, cwd)
 }
 
-// ---- 不传 targets 时应保持原路径行为 ---------------------------------------
+// ---- 不给 targets：源路径不可建时自动改道到 $HOME/<目录名> ------------------
 const staged2 = await engine.stage((async function* () { yield bytes })())
-let originalKept = false
-try {
-  await engine.apply({ stagingId: staged2.stagingId, workspaceIds: ['ws-1'], restoreFiles: false })
-} catch (error) {
-  // 源路径 /home/source/Test 在这台机器上不存在且 /home 不可写 —— 报的必须是可读的权限错误
-  originalKept = /EACCES|not writable/.test(String(error?.message))
-}
-check('不给 targets 时仍然按原路径并报可读错误', originalKept)
+const fallbackResult = await engine.apply({
+  stagingId: staged2.stagingId,
+  workspaceIds: ['ws-1'],
+  restoreFiles: false,
+})
+const fallbackWs = fallbackResult.workspaces[0]
+const expectedFallback = join(homedir(), 'Test')
+check('没有 targets 时自动改道到 $HOME', fallbackWs.path === expectedFallback, fallbackWs.path)
+check('改道写进 warnings', (fallbackWs.warnings ?? []).some((line) => /restored to/.test(line)),
+  JSON.stringify(fallbackWs.warnings))
+check('改道后会话 header 也是新路径',
+  readSessionLogCwd(await fsp.readFile(join(home, 'sessions', projectKeyOf(expectedFallback), SESSION_ID, 'session.v4.jsonl.zstd'))) === expectedFallback)
 
 for (const note of notes) console.log(note)
 console.log('')

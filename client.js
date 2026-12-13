@@ -863,13 +863,21 @@ window.__ModuleLoader__.load({
                 restoreFiles,
                 overwriteFiles,
                 // 只把改过的路径发过去；空值或不等于原路径的才算改过
-                targets: Object.fromEntries(
-                  Object.entries(targets).filter(([id, value]) => {
+                // 输入框里可能只是「预填的建议值」（用户没动过它），state 里就没有这一项。
+                // 所以按「输入框最终显示的值」算：targets[id] → suggestedPath → 原路径。
+                targets: (() => {
+                  const out = {}
+                  for (const id of ids) {
                     const workspace = (stage.workspaces ?? []).find((item) => String(item.id) === String(id))
-                    const next = String(value ?? '').trim()
-                    return next.length > 0 && workspace && next !== workspace.path
-                  }),
-                ),
+                    if (!workspace) continue
+                    const typed = String(targets[id] ?? '').trim()
+                    const next = typed.length > 0
+                      ? typed
+                      : String(workspace.suggestedPath ?? workspace.path ?? '').trim()
+                    if (next.length > 0 && next !== workspace.path) out[id] = next
+                  }
+                  return out
+                })(),
               }),
             })
             setResult(payload)

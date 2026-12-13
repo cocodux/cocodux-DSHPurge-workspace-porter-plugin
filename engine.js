@@ -17,7 +17,8 @@
 import { constants, createGzip, createGunzip, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { once } from 'node:events'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import fsp from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -54,6 +55,24 @@ async function statSafe(target) {
 async function isDirectory(target) {
   const st = await statSafe(target)
   return st?.isDirectory() === true
+}
+
+/** 目标路径还不存在时，真正决定成败的是「最近的那个存在的祖先」写不写得进去。 */
+async function nearestWritableAncestor(target) {
+  let probe = dirname(target)
+  for (;;) {
+    const parent = dirname(probe)
+    if (await statSafe(probe)) {
+      try {
+        await fsp.access(probe, 2 /* W_OK */)
+        return { path: probe, writable: true }
+      } catch {
+        return { path: probe, writable: false }
+      }
+    }
+    if (probe === parent) return { path: probe, writable: false }
+    probe = parent
+  }
 }
 
 async function ensureDir(target) {
@@ -1111,13 +1130,30 @@ export function createEngine(host) {
     const prepared = []
     for (const workspace of selected) {
       const requested = targets[String(workspace.id)]
-      const targetPath = typeof requested === 'string' && requested.trim().length > 0 ? requested.trim() : workspace.path
+      const explicit = typeof requested === 'string' && requested.trim().length > 0
+      let targetPath = explicit ? requested.trim() : workspace.path
+      let autoTargeted = false
+      if (!explicit) {
+        // 没指定目标就按归档里的原路径恢复。可原路径在这种机器上常常不存在（源机的 home），
+        // 而它的父目录（如 /home）属 root 不可写 —— 那时 mkdir 只会抛裸 EACCES。
+        // 与其让导入失败，不如落到这台机器的 $HOME/<目录名>，并把改道记进 warning。
+        if (!(await statSafe(targetPath))) {
+          const ancestor = await nearestWritableAncestor(targetPath)
+          if (!ancestor.writable) {
+            targetPath = join(homedir(), basename(targetPath) || 'workspace')
+            autoTargeted = true
+            try {
+              host.logger?.warn?.(`workspace-porter: "${workspace.path}" is not creatable here; restoring to "${targetPath}"`)
+            } catch { /* logger 可选 */ }
+          }
+        }
+      }
       if (typeof targetPath !== 'string' || !isAbsolute(targetPath)) {
         throw Object.assign(new Error(`workspace "${workspace.title}" carries no absolute path`), { status: 400, code: 'badPath' })
       }
       const remap = targetPath === workspace.path ? null : { from: workspace.path, to: targetPath }
       // 下游一律用 workspace.path（此时已是目标路径），源路径留在 sourcePath 里用于改写 cwd。
-      const effective = { ...workspace, sourcePath: workspace.path, path: targetPath, remap }
+      const effective = { ...workspace, sourcePath: workspace.path, path: targetPath, remap, autoTargeted }
 
       const bytes = Number(effective.bytes) || 0
       if (bytes > limit) {
@@ -1137,16 +1173,12 @@ export function createEngine(host) {
         // 而不是让 mkdir 抛一个没有上文的 EACCES。
         // 父级存在但不可写时，mkdir 只会抛裸 EACCES；先探测一下，给出可读的原因。
         // 父级本来就不存在是正常情况（归档恢复到一个新位置），交给 ensureDir 递归创建。
-        const parent = dirname(effective.path)
-        if (await statSafe(parent)) {
-          try {
-            await fsp.access(parent, 2 /* W_OK */)
-          } catch {
-            throw Object.assign(
-              new Error(`parent directory is not writable: ${parent}`),
-              { status: 403, code: 'parentNotWritable', path: parent },
-            )
-          }
+        const ancestor = await nearestWritableAncestor(effective.path)
+        if (!ancestor.writable) {
+          throw Object.assign(
+            new Error(`cannot create "${effective.path}": "${ancestor.path}" is not writable`),
+            { status: 403, code: 'parentNotWritable', path: ancestor.path },
+          )
         }
         await ensureDir(effective.path)
       }
@@ -1189,7 +1221,12 @@ export function createEngine(host) {
         pinned: 0,
         archived: 0,
         schedules: { restored: 0, skipped: 0 },
-        warnings: [...(workspace.warnings ?? [])],
+        warnings: [
+          ...(workspace.warnings ?? []),
+          ...(workspace.autoTargeted
+            ? [`"${workspace.sourcePath}" cannot be created here; restored to "${workspace.path}" instead`]
+            : []),
+        ],
       })
     }
 
