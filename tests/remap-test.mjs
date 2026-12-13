@@ -194,6 +194,47 @@ check('改道写进 warnings', (fallbackWs.warnings ?? []).some((line) => /resto
 check('改道后会话 header 也是新路径',
   readSessionLogCwd(await fsp.readFile(join(home, 'sessions', projectKeyOf(expectedFallback), SESSION_ID, 'session.v4.jsonl.zstd'))) === expectedFallback)
 
+// ---- 重复导入（本机已有会话）也必须按目标路径重写 --------------------------
+// 这正是「第一次导错、第二次装新版再导」的现场：会话已登记，但日志是旧布局/旧 cwd。
+const home2 = join(ROOT, 'home2')
+await fsp.mkdir(join(home2, 'sessions'), { recursive: true })
+await fsp.mkdir(join(home2, 'storages'), { recursive: true })
+await fsp.mkdir(join(home2, 'attachments', 'v1', 'objects'), { recursive: true })
+// 先放一份 flat 布局的旧日志（上次导入的残留）
+await fsp.mkdir(join(home2, 'sessions', projectKeyOf(TARGET_PATH)), { recursive: true })
+await fsp.writeFile(join(home2, 'sessions', projectKeyOf(TARGET_PATH), 'session.v4.jsonl.zstd'),
+  makeSessionLog(SOURCE_PATH))
+
+const engine2 = createEngine({
+  dshHome: home2,
+  maxWorkspaceBytes: 5 * 1024 * 1024 * 1024,
+  registry: () => ({
+    workspaces: new Map(), sessions: new Map(),
+    create: async () => ({ attachSession: async () => {} }),
+    insertBefore: async () => {}, attachSession: async () => {},
+  }),
+  // 会话「已存在」——真实场景里 DSH 会这么回答
+  persistence: () => ({ list: async () => [], stat: async () => ({ id: SESSION_ID }), attach: async () => {} }),
+  storageDomain: () => ({ list: async () => [] }),
+  schedule: () => ({ list: async () => [], create: async () => ({}) }),
+  logger: { warn: () => {} },
+})
+
+const staged3 = await engine2.stage((async function* () { yield bytes })())
+const again = await engine2.apply({
+  stagingId: staged3.stagingId,
+  workspaceIds: ['ws-1'],
+  restoreFiles: false,
+  targets: { 'ws-1': TARGET_PATH },
+})
+const log2 = join(home2, 'sessions', projectKeyOf(TARGET_PATH), SESSION_ID, 'session.v4.jsonl.zstd')
+const log2Exists = await fsp.stat(log2).then(() => true).catch(() => false)
+check('重复导入仍写日志', log2Exists && again.workspaces[0].sessions.imported === 1,
+  JSON.stringify(again.workspaces[0].sessions))
+check('flat 残留被清掉',
+  !(await fsp.stat(join(home2, 'sessions', projectKeyOf(TARGET_PATH), 'session.v4.jsonl.zstd')).then(() => true).catch(() => false)))
+if (log2Exists) check('重复导入后 cwd 也是目标路径', readSessionLogCwd(await fsp.readFile(log2)) === TARGET_PATH)
+
 for (const note of notes) console.log(note)
 console.log('')
 for (const failure of failures) console.log(failure)

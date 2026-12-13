@@ -1232,7 +1232,9 @@ export function createEngine(host) {
 
     const restoreSessionIds = new Set()
     for (const [id, entry] of byId) {
-      if (!existingSessions.has(id)) restoreSessionIds.add(id)
+      // 换了路径时不能把「本机已有会话」当成不必处理：那份副本的 cwd 还指着旧路径，
+      // 也可能躺在 flat 布局里。这时必须按目标路径重写。
+      if (!existingSessions.has(id) || entry.workspace?.remap) restoreSessionIds.add(id)
       else result.get(String(entry.workspace.id)).sessions.skipped += 1
     }
     /** Session ids whose log files this run actually wrote. */
@@ -1273,7 +1275,7 @@ export function createEngine(host) {
           }
           const sessionId = String(owner.session.id)
           const bucket = result.get(String(owner.workspace.id))
-          if (existingSessions.has(sessionId)) {
+          if (existingSessions.has(sessionId) && !owner.workspace.remap) {
             await drainBody(reader.body(header.size))
             continue
           }
@@ -1290,11 +1292,20 @@ export function createEngine(host) {
               : directory
             const target = resolveInside(root, `${assertInside(bucket)}/${assertInside(fileName)}`)
             await ensureDir(dirname(target))
-            if (await statSafe(target).then((stat) => stat?.isFile())) {
+            if (!owner.workspace.remap && await statSafe(target).then((stat) => stat?.isFile())) {
               await drainBody(reader.body(header.size))
               continue
             }
             if (owner.workspace.remap) {
+              // 清掉同 projectKey 下的 flat 文件（早先版本的产物）：DSH 会以
+              // "unsupported flat-file layout" 拒绝加载，留着它这部分永远挂不上。
+              const flat = join(root, bucket.split('/')[0], 'session.v4.jsonl.zstd')
+              if (await statSafe(flat)) {
+                await fsp.rm(flat, { force: true })
+                try {
+                  host.logger?.warn?.(`workspace-porter: removed flat-layout log ${flat}`)
+                } catch { /* logger 可选 */ }
+              }
               const chunks = []
               for await (const chunk of reader.body(header.size)) chunks.push(chunk)
               const raw = Buffer.concat(chunks)
