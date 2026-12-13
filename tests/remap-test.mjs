@@ -67,7 +67,7 @@ const manifest = {
     sessionBytes: 1024,
     attachmentBytes: 0,
     fileBytes: 24,
-    sessions: [{ id: SESSION_ID, directory: SESSION_BUCKET, bytes: 1024 }],
+    sessions: [{ id: SESSION_ID, directory: `${SESSION_BUCKET}/${SESSION_ID}`, bytes: 1024 }],
     files: { count: 1, bytes: 24 },
     pinnedSessionIds: [],
     archivedSessionIds: [],

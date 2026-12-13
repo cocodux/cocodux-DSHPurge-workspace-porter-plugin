@@ -1280,9 +1280,14 @@ export function createEngine(host) {
           try {
             // 改了路径就要落到新的 projectKey 目录，并把日志 header 里的 cwd 一起改掉，
             // 否则 DSH 打开时会判 corrupt session log。
+            // session.directory 是「projectKey/sessionId」两层（真实归档就是这个形态）。
+            // 换路径时只能替换第一段 projectKey，session 那一层必须保留，
+            // 否则文件会落成 sessions/<projectKey>/session.v4.jsonl.zstd 这种 flat 布局，
+            // DSH 会以 "unsupported flat-file layout" 拒绝加载。
+            const directory = String(owner.session.directory)
             const bucket = owner.workspace.remap
-              ? projectKeyOf(owner.workspace.path)
-              : String(owner.session.directory)
+              ? [projectKeyOf(owner.workspace.path), ...directory.split('/').slice(1)].join('/')
+              : directory
             const target = resolveInside(root, `${assertInside(bucket)}/${assertInside(fileName)}`)
             await ensureDir(dirname(target))
             if (await statSafe(target).then((stat) => stat?.isFile())) {
@@ -1394,8 +1399,24 @@ export function createEngine(host) {
       try {
         entity = await registry.create(workspace.path, workspace.title)
       } catch (error) {
-        bucket.warnings.push(`cannot register workspace: ${error?.message ?? error}`)
-        continue
+        // 目标机上这个工作区可能已经注册过（上一次导入建了目录但没挂上会话）。
+        // 复用已有条目，而不是直接放弃 —— 否则会话永远挂不上去。
+        const existing = (() => {
+          try {
+            return (registry.list() ?? []).find((entry) => String(entry.path) === String(workspace.path))
+          } catch {
+            return undefined
+          }
+        })()
+        if (existing && typeof registry.attachSession === 'function') {
+          entity = { attachSession: (sessionId) => registry.attachSession(existing.id, sessionId) }
+        } else if (existing) {
+          bucket.warnings.push(`workspace already registered as "${existing.id}" but this DSH exposes no attachSession; sessions stay unattached`)
+          continue
+        } else {
+          bucket.warnings.push(`cannot register workspace: ${error?.message ?? error}`)
+          continue
+        }
       }
       const ordered = [...(workspace.sessions ?? [])].filter((session) => session.attached !== false).reverse()
       for (const session of ordered) {

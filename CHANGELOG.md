@@ -1,5 +1,22 @@
 # 变更记录
 
+## [1.2.2] — 2026-12-14
+
+### 修复
+
+- **导入后工作区是空的：会话日志被写成了 flat 布局**。真实归档里 `session.directory` 是
+  「projectKey/sessionId」两层，换路径时我只替换了 projectKey 就整段丢掉（`bucket` 变成单层），
+  文件于是落到 `sessions/<projectKey>/session.v4.jsonl.zstd`，DSH 以
+  `unsupported flat-file layout` 拒绝加载，会话全部 `stayed unattached`。
+  现在只替换第一段 projectKey，session 那一层保留。
+- 目标机上工作区已注册过时（上次导入只建了目录），`registry.create` 失败后改为复用已有条目
+  并通过 `attachSession` 挂会话；实在没有该 API 时给出明确 warning 而不是静默失败。
+
+### 测试
+
+- `tests/remap-test.mjs` 改用真实的两层 `session.directory` 形态，断言最终路径是
+  `sessions/<新projectKey>/<sessionId>/session.v4.jsonl.zstd`。
+
 ## [1.2.1] — 2026-12-14
 
 ### 修复
