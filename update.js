@@ -21,7 +21,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 
-export const REPOSITORY = 'cocodux/dsh-workspace-porter'
+export const REPOSITORY = 'cocodux/cocodux-DSHPurge-workspace-porter-plugin'
 export const PACKAGE_NAME = 'dsh-workspace-porter'
 export const STATE_DIR_NAME = 'workspace-porter'
 

@@ -1135,7 +1135,7 @@ window.__ModuleLoader__.load({
                 : null,
               h('a', {
                 key: 'source',
-                href: 'https://github.com/cocodux/dsh-workspace-porter/releases',
+                href: 'https://github.com/cocodux/cocodux-DSHPurge-workspace-porter-plugin/releases',
                 target: '_blank',
                 rel: 'noreferrer noopener',
               }, t('upd.source')),

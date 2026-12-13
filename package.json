@@ -49,7 +49,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cocodux/dsh-workspace-porter.git"
+    "url": "git+https://github.com/cocodux/cocodux-DSHPurge-workspace-porter-plugin.git"
   },
   "keywords": [
     "dsh",
