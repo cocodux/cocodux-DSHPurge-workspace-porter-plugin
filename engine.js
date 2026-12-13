@@ -1339,6 +1339,14 @@ export function createEngine(host) {
               continue
             }
             if (owner.workspace.remap) {
+              // 同一台机器换路径时，旧的 projectKey 目录里可能已经有这个 session 的副本；
+              // DSH 按 id 找 artifact 可能命中旧那份（cwd 还是旧路径），attach 就会失败。
+              // 跨机器没有这种情况，这里只提示、不删除（那是别人的真实数据）。
+              const staleDir = join(root, directory)
+              if (await statSafe(join(staleDir, 'session.v4.jsonl.zstd'))) {
+                const bucketEntry = result.get(String(owner.workspace.id))
+                bucketEntry?.warnings.push(`same session id also exists at sessions/${directory}; DSH may attach that older copy`)
+              }
               // 清掉同 projectKey 下的 flat 文件（早先版本的产物）：DSH 会以
               // "unsupported flat-file layout" 拒绝加载，留着它这部分永远挂不上。
               const flat = join(root, bucket.split('/')[0], 'session.v4.jsonl.zstd')

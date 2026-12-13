@@ -96,6 +96,7 @@ window.__ModuleLoader__.load({
       'import.confirmLine': 'Writing {count} workspaces, {sessions} sessions and {files} files into the directories below.',
       'import.empty': 'Select at least one workspace from the archive.',
       'import.done': 'Import finished',
+      'import.doneHint': 'Reload the page to see these sessions in the workspace list on the left.',
       'import.resultSessions': 'sessions: {imported} written, {skipped} already present, {attached} reattached, {failed} failed',
       'import.resultFiles': 'files: {written} written, {skipped} kept, {failed} failed',
       'import.resultAttachments': 'attachments: {written} written, {skipped} kept',
@@ -202,6 +203,7 @@ window.__ModuleLoader__.load({
       'import.confirmLine': '将把 {count} 个工作区、{sessions} 个会话、{files} 个文件写进下列目录。',
       'import.empty': '至少选择压缩包里的一个工作区。',
       'import.done': '导入完成',
+      'import.doneHint': '刷新页面后，左侧工作区里就能看到这些会话。',
       'import.resultSessions': '会话：新写入 {imported}，已存在而跳过 {skipped}，重新挂到工作区 {attached}，失败 {failed}',
       'import.resultFiles': '文件：写入 {written}，保留 {skipped}，失败 {failed}',
       'import.resultAttachments': '附件：写入 {written}，保留 {skipped}',
@@ -1111,6 +1113,7 @@ window.__ModuleLoader__.load({
           result
             ? h('div', { key: 'result', className: 'wp-results' }, [
               h('h2', { key: 'title', style: { margin: 0, fontSize: 12, fontWeight: 500 } }, t('import.done')),
+              h('p', { key: 'hint', className: 'wp-note', style: { margin: 0 } }, t('import.doneHint')),
               ...(result.workspaces ?? []).map((workspace) => h('div', { key: workspace.id, className: 'wp-result' }, [
                 h('div', { key: 'title', className: 'wp-title' }, workspace.title || workspace.id),
                 h('div', { key: 'path', className: 'wp-path' }, workspace.path),

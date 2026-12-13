@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-porter",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Import and export whole DeepSeek Harness workspaces with their memory: session logs, pins, archives, attachments and optional working-directory files, in one portable archive.",
   "type": "module",
   "main": "index.js",

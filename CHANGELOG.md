@@ -1,5 +1,14 @@
 # 变更记录
 
+## [1.2.5] — 2026-12-14
+
+### 新增
+
+- 导入成功后多一句提示：**「刷新页面后，左侧工作区里就能看到这些会话」**。attach 已经写进
+  `storages/workspace.json`，但侧栏的会话列表由进程内的 registry 渲染 —— 不刷新会以为导入没生效。
+- 换路径时若旧 projectKey 目录里已经存在同一 session 的副本（同一台机器导到另一个目录），
+  记一条 warning：`same session id also exists at sessions/<旧目录>`。跨机器没有这种情况。
+
 ## [1.2.4] — 2026-12-14
 
 ### 修复
