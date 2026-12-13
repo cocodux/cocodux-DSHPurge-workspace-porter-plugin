@@ -34,7 +34,9 @@ jobs:
         run: node tests/update-test.mjs
 
       - name: client helper definitions
-        run: node tests/ui-helpers-test.mjs
+        run: |
+          node tests/ui-helpers-test.mjs
+          node tests/remap-test.mjs
 
       - name: manifest covers every runtime file
         run: |

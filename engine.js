@@ -14,7 +14,7 @@
  * The archive is a POSIX ustar stream inside gzip, written and read incrementally
  * so a 5 GiB workspace never has to fit in memory.
  */
-import { createGzip, createGunzip } from 'node:zlib'
+import { constants, createGzip, createGunzip, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { once } from 'node:events'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -67,6 +67,79 @@ async function ensureDir(target) {
     error.message = `${error.message} · ${detail}`
     throw error
   }
+}
+
+// ── 会话日志：路径映射时必须改写 header 里的 cwd ────────────────────────────
+// DSH 打开会话时会校验「header 的 cwd 推出的目录」与「文件实际所在目录」是否一致，
+// 不一致直接判 corrupt。日志是若干个带 checksum 的 zstd 帧，所以逐帧解压 → 替换文本 →
+// 逐帧重新压缩，帧数和顺序保持不变（与迁移器的 scripts/session-log.mjs 同一套做法）。
+const ZSTD_MAGIC = 0xfd2fb528
+const ZSTD_CHECKSUM = { params: { [constants.ZSTD_c_checksumFlag]: 1 } }
+
+function scanZstdFrames(buffer) {
+  const frames = []
+  let offset = 0
+  while (offset < buffer.length) {
+    const start = offset
+    if (buffer.length - offset < 4) throw new Error(`torn frame header at byte ${start}`)
+    if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) throw new Error(`invalid zstd magic at byte ${offset}`)
+    offset += 4
+    if (offset === buffer.length) throw new Error(`torn frame header at byte ${start}`)
+    const descriptor = buffer.readUInt8(offset)
+    offset += 1
+    if ((descriptor & 24) !== 0) throw new Error(`reserved frame-header bit at byte ${offset - 1}`)
+    const contentSizeFlag = descriptor >>> 6
+    const singleSegment = (descriptor & 32) !== 0
+    const checksum = (descriptor & 4) !== 0
+    const dictionaryFlag = descriptor & 3
+    const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag
+    const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag
+    const rest = (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes
+    if (buffer.length - offset < rest) throw new Error(`torn frame header at byte ${start}`)
+    offset += rest
+    for (;;) {
+      if (buffer.length - offset < 3) throw new Error(`torn block header at byte ${start}`)
+      const blockHeader = buffer.readUIntLE(offset, 3)
+      offset += 3
+      const lastBlock = (blockHeader & 1) !== 0
+      const blockType = (blockHeader >>> 1) & 3
+      const blockSize = blockHeader >>> 3
+      if (blockType === 3) throw new Error(`reserved block type at byte ${start}`)
+      const payload = blockType === 1 ? 1 : blockSize
+      if (buffer.length - offset < payload) throw new Error(`torn block at byte ${start}`)
+      offset += payload
+      if (lastBlock) break
+    }
+    if (checksum) {
+      if (buffer.length - offset < 4) throw new Error(`torn frame checksum at byte ${start}`)
+      offset += 4
+    }
+    frames.push({ start, end: offset })
+  }
+  if (frames.length === 0) throw new Error('no zstd frame found')
+  return frames
+}
+
+/** 把一个会话日志里的 oldPath 全换成 newPath，返回新 buffer 与替换次数。 */
+export function rewriteSessionLogPaths(buffer, oldPath, newPath) {
+  if (!oldPath || !newPath || oldPath === newPath) return { buffer, replaced: 0 }
+  const frames = scanZstdFrames(buffer)
+  const parts = []
+  let replaced = 0
+  for (const frame of frames) {
+    const text = zstdDecompressSync(buffer.subarray(frame.start, frame.end)).toString('utf8')
+    const next = text.split(oldPath).join(newPath)
+    if (next !== text) replaced += text.split(oldPath).length - 1
+    parts.push(zstdCompressSync(Buffer.from(next, 'utf8'), ZSTD_CHECKSUM))
+  }
+  return { buffer: Buffer.concat(parts), replaced }
+}
+
+/** DSH 把 cwd 编成会话目录名的那套规则。 */
+export function projectKeyOf(cwd) {
+  const trimmed = String(cwd).replace(/^\/+|\/+$/g, '')
+  const key = trimmed.split(/[\\/:]/).join('-').replace(/[^A-Za-z0-9._-]/g, '_') || 'root'
+  return `--${key}--`
 }
 
 function humanSize(bytes) {
@@ -1024,6 +1097,9 @@ export function createEngine(host) {
     if (selected.length === 0) {
       throw Object.assign(new Error('no workspace in this archive was selected'), { status: 400, code: 'noSelection' })
     }
+    // 归档里记的是源机的绝对路径。搬到另一台机器时路径通常不同，调用方可以按工作区
+    // 指定目标路径；不给就照原路径恢复。
+    const targets = request.targets && typeof request.targets === 'object' ? request.targets : {}
 
     const limit = Number(manifest.limits?.maxWorkspaceBytes) || maxWorkspaceBytes
     const restoreFiles = request.restoreFiles === true
@@ -1034,28 +1110,34 @@ export function createEngine(host) {
     // ---- pre-flight: every target must be usable before a byte is written ----
     const prepared = []
     for (const workspace of selected) {
-      if (typeof workspace.path !== 'string' || !isAbsolute(workspace.path)) {
+      const requested = targets[String(workspace.id)]
+      const targetPath = typeof requested === 'string' && requested.trim().length > 0 ? requested.trim() : workspace.path
+      if (typeof targetPath !== 'string' || !isAbsolute(targetPath)) {
         throw Object.assign(new Error(`workspace "${workspace.title}" carries no absolute path`), { status: 400, code: 'badPath' })
       }
-      const bytes = Number(workspace.bytes) || 0
+      const remap = targetPath === workspace.path ? null : { from: workspace.path, to: targetPath }
+      // 下游一律用 workspace.path（此时已是目标路径），源路径留在 sourcePath 里用于改写 cwd。
+      const effective = { ...workspace, sourcePath: workspace.path, path: targetPath, remap }
+
+      const bytes = Number(effective.bytes) || 0
       if (bytes > limit) {
         throw Object.assign(new Error(
-          `workspace "${workspace.title}" is ${humanSize(bytes)}, over the ${humanSize(limit)} limit`,
-        ), { status: 413, code: 'workspaceTooLarge', workspace: workspace.title, size: bytes })
+          `workspace "${effective.title}" is ${humanSize(bytes)}, over the ${humanSize(limit)} limit`,
+        ), { status: 413, code: 'workspaceTooLarge', workspace: effective.title, size: bytes })
       }
-      const existing = await statSafe(workspace.path)
+      const existing = await statSafe(effective.path)
       if (existing && !existing.isDirectory()) {
-        throw Object.assign(new Error(`"${workspace.path}" exists and is not a directory`), { status: 409, code: 'notADirectory', path: workspace.path })
+        throw Object.assign(new Error(`"${effective.path}" exists and is not a directory`), { status: 409, code: 'notADirectory', path: effective.path })
       }
       if (!existing) {
         if (request.createDirectories === false) {
-          throw Object.assign(new Error(`"${workspace.path}" does not exist on this machine`), { status: 409, code: 'targetMissing', path: workspace.path })
+          throw Object.assign(new Error(`"${effective.path}" does not exist on this machine`), { status: 409, code: 'targetMissing', path: effective.path })
         }
         // 找不到目标目录时先看父级：父级缺失或不可写，都要报出可读的原因，
         // 而不是让 mkdir 抛一个没有上文的 EACCES。
         // 父级存在但不可写时，mkdir 只会抛裸 EACCES；先探测一下，给出可读的原因。
         // 父级本来就不存在是正常情况（归档恢复到一个新位置），交给 ensureDir 递归创建。
-        const parent = dirname(workspace.path)
+        const parent = dirname(effective.path)
         if (await statSafe(parent)) {
           try {
             await fsp.access(parent, 2 /* W_OK */)
@@ -1066,9 +1148,9 @@ export function createEngine(host) {
             )
           }
         }
-        await ensureDir(workspace.path)
+        await ensureDir(effective.path)
       }
-      prepared.push(workspace)
+      prepared.push(effective)
     }
 
     const byId = new Map()
@@ -1159,13 +1241,32 @@ export function createEngine(host) {
             continue
           }
           try {
-            const target = resolveInside(root, `${assertInside(owner.session.directory)}/${assertInside(fileName)}`)
+            // 改了路径就要落到新的 projectKey 目录，并把日志 header 里的 cwd 一起改掉，
+            // 否则 DSH 打开时会判 corrupt session log。
+            const bucket = owner.workspace.remap
+              ? projectKeyOf(owner.workspace.path)
+              : String(owner.session.directory)
+            const target = resolveInside(root, `${assertInside(bucket)}/${assertInside(fileName)}`)
             await ensureDir(dirname(target))
             if (await statSafe(target).then((stat) => stat?.isFile())) {
               await drainBody(reader.body(header.size))
               continue
             }
-            await writeEntryBody(reader, header.size, target)
+            if (owner.workspace.remap) {
+              const chunks = []
+              for await (const chunk of reader.body(header.size)) chunks.push(chunk)
+              const raw = Buffer.concat(chunks)
+              let rewritten
+              try {
+                rewritten = rewriteSessionLogPaths(raw, owner.workspace.remap.from, owner.workspace.remap.to)
+              } catch (error) {
+                // 帧结构不认识时不要硬写坏文件：报出来，让调用方决定
+                throw new Error(`cannot rewrite session log ${fileName}: ${error?.message ?? error}`)
+              }
+              await fsp.writeFile(target, rewritten.buffer)
+            } else {
+              await writeEntryBody(reader, header.size, target)
+            }
             sessionWritten.add(sessionId)
           } catch (error) {
             bucket.warnings.push(`session ${sessionId}: ${error?.message ?? error}`)

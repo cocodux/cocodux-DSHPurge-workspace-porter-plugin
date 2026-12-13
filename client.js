@@ -76,6 +76,9 @@ window.__ModuleLoader__.load({
       'import.options': 'Restore options',
       'import.restoreFiles': 'Restore working-directory files',
       'import.restoreFilesHint': 'These workspaces carry {count} files ({size}).',
+      'import.targetPath': 'Restore to',
+      'import.targetPathHint': 'The archive records the source machine\'s absolute path. Change it when this machine differs.',
+      'import.useSuggested': 'Use {path}',
       'import.overwriteFiles': 'Overwrite existing files',
       'import.overwriteFilesHint': 'Otherwise a file already on disk is left untouched.',
       'import.button': 'Import selected',
@@ -174,6 +177,9 @@ window.__ModuleLoader__.load({
       'import.options': '恢复选项',
       'import.restoreFiles': '恢复工作目录文件',
       'import.restoreFilesHint': '所选工作区在压缩包里带了 {count} 个文件（{size}）。',
+      'import.targetPath': '恢复到',
+      'import.targetPathHint': '归档里记的是源机的绝对路径；这台机器不一样时改这里。',
+      'import.useSuggested': '用 {path}',
       'import.overwriteFiles': '覆盖已存在的文件',
       'import.overwriteFilesHint': '不勾选时，磁盘上已有的同名文件保持不变。',
       'import.button': '导入所选工作区',
@@ -276,6 +282,10 @@ window.__ModuleLoader__.load({
 .wp-updateactions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .wp-updateactions a{font-size:12.5px;color:var(--dsw-alias-brand-primary)}
 .wp-when{color:var(--dsw-alias-label-secondary)}
+.wp-target{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.wp-targetlabel{white-space:nowrap}
+.wp-target input{flex:1 1 220px;min-width:160px;font:inherit;font-size:12px;padding:3px 8px;border-radius:7px;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.wp-targetuse{font-size:11.5px;padding:2px 8px}
 .wp-updateok{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary))}
 .wp-btnprimary{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
 `
@@ -433,7 +443,7 @@ window.__ModuleLoader__.load({
         React.useEffect(() => ctx.locale.subscribe(() => setRevision((value) => value + 1)), [])
       }
 
-      function WorkspaceRow({ workspace, checked, onToggle, notes }) {
+      function WorkspaceRow({ workspace, checked, onToggle, notes, target, onTargetChange }) {
         const facts = [count('common.sessions', { count: workspace.sessionCount ?? workspace.sessions ?? 0 })]
         facts.push(formatBytes(workspace.sessionBytes ?? workspace.bytes ?? 0))
         if ((workspace.pinnedCount ?? workspace.pinned ?? 0) > 0) {
@@ -459,6 +469,36 @@ window.__ModuleLoader__.load({
               ? h('span', { key: 'unknown', className: 'wp-tag warn', style: { alignSelf: 'flex-start' } },
                   fill('common.existsUnknown', { code: workspace.existsError }))
               : null,
+            // 搬到另一台机器时源路径通常不存在，这里给一个可改的落点，默认用 Host 的建议值。
+            h('span', {
+              key: 'target',
+              className: 'wp-target',
+              // 卡片本身是 <label>，点输入框不该顺带切换勾选
+              onClick: (event) => { event.preventDefault(); event.stopPropagation() },
+              onKeyDown: (event) => event.stopPropagation(),
+            }, [
+              h('span', { key: 'label', className: 'wp-targetlabel' }, t('import.targetPath')),
+              h('input', {
+                key: 'input',
+                type: 'text',
+                spellCheck: false,
+                value: target ?? workspace.suggestedPath ?? workspace.path,
+                placeholder: workspace.suggestedPath ?? workspace.path,
+                onChange: (event) => onTargetChange?.(workspace.id, event.target.value),
+              }),
+              workspace.suggestedPath
+                ? h('button', {
+                    key: 'use',
+                    type: 'button',
+                    className: 'wp-btn wp-targetuse',
+                    onClick: (event) => {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      onTargetChange?.(workspace.id, workspace.suggestedPath)
+                    },
+                  }, fill('import.useSuggested', { path: workspace.suggestedPath }))
+                : null,
+            ]),
           ]),
         ])
       }
@@ -701,6 +741,11 @@ window.__ModuleLoader__.load({
         const [selection, setSelection] = React.useState(() => new Set())
         const [restoreFiles, setRestoreFiles] = React.useState(false)
         const [overwriteFiles, setOverwriteFiles] = React.useState(false)
+        // { workspaceId: "/abs/path" } —— 只存用户真的改过的那几个
+        const [targets, setTargets] = React.useState({})
+        const onTargetChange = (id, value) => {
+          setTargets((previous) => ({ ...previous, [id]: value }))
+        }
         const [confirming, setConfirming] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
         const [status, setStatus] = React.useState('')
@@ -817,6 +862,14 @@ window.__ModuleLoader__.load({
                 workspaceIds: ids,
                 restoreFiles,
                 overwriteFiles,
+                // 只把改过的路径发过去；空值或不等于原路径的才算改过
+                targets: Object.fromEntries(
+                  Object.entries(targets).filter(([id, value]) => {
+                    const workspace = (stage.workspaces ?? []).find((item) => String(item.id) === String(id))
+                    const next = String(value ?? '').trim()
+                    return next.length > 0 && workspace && next !== workspace.path
+                  }),
+                ),
               }),
             })
             setResult(payload)
@@ -946,6 +999,8 @@ window.__ModuleLoader__.load({
                 workspace,
                 checked: selection.has(workspace.id),
                 onToggle: () => toggle(workspace.id),
+                target: targets[workspace.id],
+                onTargetChange,
                 limit: stage.archive?.limits?.maxWorkspaceBytes ?? 0,
                 notes: [
                   workspace.exists ? t('import.dirExists') : t('import.dirNew'),

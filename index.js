@@ -16,7 +16,7 @@
  */
 import fsp from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { createEngine, DEFAULT_MAX_WORKSPACE_BYTES } from './engine.js'
 import { applyUpdate, checkUpdate, localVersion, REPOSITORY } from './update.js'
 
@@ -272,6 +272,8 @@ export function apply(ctx, config = {}) {
         archived: workspace.archivedSessionIds?.length ?? 0,
         schedules: workspace.schedules?.length ?? 0,
         warnings: workspace.warnings ?? [],
+        // 目标机上没有这个路径时，给一个能落地的建议：$HOME/<工作区目录名>
+        suggestedPath: null,
         ...(await fsp.stat(workspace.path)
           .then((stat) => (stat.isDirectory()
             ? { exists: true }
@@ -282,7 +284,8 @@ export function apply(ctx, config = {}) {
             try {
               console.error(`[workspace-porter] inspect stat(${JSON.stringify(String(workspace.path))}) ${error.code} uid=${uid} cwd=${process.cwd()}`)
             } catch { /* ignore */ }
-            return { exists: false, existsError: error.code ?? 'unknown' }
+            const base = basename(String(workspace.path)) || 'workspace'
+            return { exists: false, existsError: error.code ?? 'unknown', suggestedPath: join(homedir(), base) }
           })),
       })
     }
@@ -316,6 +319,7 @@ export function apply(ctx, config = {}) {
       restoreFiles: body.restoreFiles === true,
       overwriteFiles: body.overwriteFiles === true,
       createDirectories: body.createDirectories !== false,
+      targets: body.targets && typeof body.targets === 'object' ? body.targets : undefined,
     })
     // Only a completed restore releases the upload; a failed one stays staged
     // so the same archive can be retried without uploading it again.

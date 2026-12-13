@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-porter",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "description": "Import and export whole DeepSeek Harness workspaces with their memory: session logs, pins, archives, attachments and optional working-directory files, in one portable archive.",
   "type": "module",
   "main": "index.js",
@@ -46,7 +46,8 @@
     "test": "node tests/porter-test.mjs",
     "test:update": "node tests/update-test.mjs",
     "test:ui": "node tests/ui-helpers-test.mjs",
-    "test:real": "node tests/porter-real.mjs"
+    "test:real": "node tests/porter-real.mjs",
+    "test:remap": "node tests/remap-test.mjs"
   },
   "repository": {
     "type": "git",
