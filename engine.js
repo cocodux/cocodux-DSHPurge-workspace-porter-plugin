@@ -57,7 +57,16 @@ async function isDirectory(target) {
 }
 
 async function ensureDir(target) {
-  await fsp.mkdir(target, { recursive: true })
+  try {
+    await fsp.mkdir(target, { recursive: true })
+  } catch (error) {
+    // 记到 Host 日志里：目标路径、错误码、进程 uid 与 cwd 一起，才定位得到是谁不可写。
+    const uid = typeof process.getuid === 'function' ? process.getuid() : '?'
+    const detail = `ensureDir(${JSON.stringify(String(target))}) ${error.code} uid=${uid} cwd=${process.cwd()}`
+    try { console.error(`[workspace-porter] ${detail}`) } catch { /* ignore */ }
+    error.message = `${error.message} · ${detail}`
+    throw error
+  }
 }
 
 function humanSize(bytes) {
@@ -1041,6 +1050,21 @@ export function createEngine(host) {
       if (!existing) {
         if (request.createDirectories === false) {
           throw Object.assign(new Error(`"${workspace.path}" does not exist on this machine`), { status: 409, code: 'targetMissing', path: workspace.path })
+        }
+        // 找不到目标目录时先看父级：父级缺失或不可写，都要报出可读的原因，
+        // 而不是让 mkdir 抛一个没有上文的 EACCES。
+        // 父级存在但不可写时，mkdir 只会抛裸 EACCES；先探测一下，给出可读的原因。
+        // 父级本来就不存在是正常情况（归档恢复到一个新位置），交给 ensureDir 递归创建。
+        const parent = dirname(workspace.path)
+        if (await statSafe(parent)) {
+          try {
+            await fsp.access(parent, 2 /* W_OK */)
+          } catch {
+            throw Object.assign(
+              new Error(`parent directory is not writable: ${parent}`),
+              { status: 403, code: 'parentNotWritable', path: parent },
+            )
+          }
         }
         await ensureDir(workspace.path)
       }

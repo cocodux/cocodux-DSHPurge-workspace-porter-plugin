@@ -272,7 +272,18 @@ export function apply(ctx, config = {}) {
         archived: workspace.archivedSessionIds?.length ?? 0,
         schedules: workspace.schedules?.length ?? 0,
         warnings: workspace.warnings ?? [],
-        exists: await fsp.stat(workspace.path).then((stat) => stat.isDirectory()).catch(() => false),
+        ...(await fsp.stat(workspace.path)
+          .then((stat) => (stat.isDirectory()
+            ? { exists: true }
+            : { exists: false, existsError: 'notADirectory' }))
+          .catch((error) => {
+            // 以前这里 catch 成 false，界面就说「目录不存在」，把真正的原因（EACCES？ENOENT？）全吞了。
+            const uid = typeof process.getuid === 'function' ? process.getuid() : '?'
+            try {
+              console.error(`[workspace-porter] inspect stat(${JSON.stringify(String(workspace.path))}) ${error.code} uid=${uid} cwd=${process.cwd()}`)
+            } catch { /* ignore */ }
+            return { exists: false, existsError: error.code ?? 'unknown' }
+          })),
       })
     }
     sendJson(res, 200, {

@@ -49,6 +49,7 @@ window.__ModuleLoader__.load({
       'common.archived': '{count} archived',
       'common.reminders': '{count} reminders',
       'common.missingDir': 'Directory is missing',
+      'common.existsUnknown': 'Cannot read directory state ({code})',
       'common.warnings': '{count} notes',
       'common.summary': '{workspaces} workspaces · {sessions} sessions',
       'export.options': 'What goes into the archive',
@@ -146,6 +147,7 @@ window.__ModuleLoader__.load({
       'common.archived': '归档 {count}',
       'common.reminders': '提醒 {count}',
       'common.missingDir': '目录不存在',
+      'common.existsUnknown': '无法读取目录状态（{code}）',
       'common.warnings': '{count} 条提示',
       'common.summary': '共 {workspaces} 个工作区 · {sessions} 个会话',
       'export.options': '打包内容',
@@ -450,8 +452,12 @@ window.__ModuleLoader__.load({
             h('span', { key: 'path', className: 'wp-path' }, workspace.path),
             h('span', { key: 'meta', className: 'wp-meta' }, facts.map((fact, index) => h('span', { key: index }, fact))),
             notes ? h('span', { key: 'notes', className: 'wp-meta' }, notes) : null,
-            workspace.exists === false
+            workspace.exists === false && !workspace.existsError
               ? h('span', { key: 'missing', className: 'wp-tag warn', style: { alignSelf: 'flex-start' } }, t('common.missingDir'))
+              : null,
+            workspace.existsError
+              ? h('span', { key: 'unknown', className: 'wp-tag warn', style: { alignSelf: 'flex-start' } },
+                  fill('common.existsUnknown', { code: workspace.existsError }))
               : null,
           ]),
         ])

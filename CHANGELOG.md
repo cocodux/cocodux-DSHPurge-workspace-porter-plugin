@@ -1,5 +1,22 @@
 # 变更记录
 
+## [1.1.4] — 2026-12-14
+
+### 修复
+
+- **导入时 `EACCES: permission denied, mkdir '/home/cocou'`，界面还先声称「目录不存在」**。
+  两处都是同一个毛病：把失败吞掉再猜。
+  * `inspect` 里 `fsp.stat(workspace.path).catch(() => false)` —— stat 抛什么错都当成
+    "目录不存在"，于是界面显示「将新建」，apply 再去 `mkdir`，就撞上裸的 `EACCES`。
+    现在保留错误码：响应里多一个 `existsError`，界面显示「无法读取目录状态（EACCES）」，
+    Host 日志记一行 `inspect stat("/home/cocou/kk") EACCES uid=1000 cwd=/home/cocou`。
+  * apply 的 pre-flight 在 `mkdir` 前先看父目录：父级存在但不可写 → `parentNotWritable`
+    （带路径），父级不存在 → 照旧递归创建（归档恢复到新位置本来就是允许的）。
+
+### 说明
+
+- 这版带够诊断后，同样的失败会自己说清楚是哪一级目录、什么错误码，不用再猜。
+
 ## [1.1.3] — 2026-12-14
 
 ### 修复
