@@ -577,16 +577,55 @@ export function createEngine(host) {
 
   async function snapshotIndex() {
     const persistence = host.persistence()
-    const list = await persistence.list()
-    const map = new Map()
-    for (const snapshot of list) map.set(String(snapshot.header.id), snapshot)
-    return map
+    try {
+      const list = await persistence.list()
+      const map = new Map()
+      for (const snapshot of list) map.set(String(snapshot.header.id), snapshot)
+      return { map, error: null }
+    } catch (error) {
+      // DSH 列举会话时只要有一个 artifact 布局不合法就整体抛错（例如早先版本留下的
+      // sessions/<projectKey>/session.v4.jsonl.zstd）。面板不能因此打不开。
+      return { map: new Map(), error: String(error?.message ?? error) }
+    }
+  }
+
+  /** sessions 根下直接躺着的日志文件（flat 布局），DSH 一律拒绝加载。 */
+  async function flatLeftovers() {
+    const root = await sessionsRoot()
+    let buckets
+    try {
+      buckets = await fsp.readdir(root, { withFileTypes: true })
+    } catch {
+      return []
+    }
+    const found = []
+    for (const bucket of buckets) {
+      if (!bucket.isDirectory()) continue
+      const candidate = join(root, bucket.name, 'session.v4.jsonl.zstd')
+      if (await statSafe(candidate)) found.push(candidate)
+    }
+    return found
+  }
+
+  /** 删掉那些 flat 残留；返回删掉的文件。 */
+  async function repairFlatLeftovers() {
+    const found = await flatLeftovers()
+    const removed = []
+    for (const file of found) {
+      try {
+        await fsp.rm(file, { force: true })
+        removed.push(file)
+      } catch {
+        // 删不掉就留在列表里，下次再说
+      }
+    }
+    return { removed, remaining: await flatLeftovers() }
   }
 
   /** Workspaces with the live size of their memory. */
   async function catalog() {
     const registry = host.registry()
-    const snapshots = await snapshotIndex()
+    const { map: snapshots, error: indexError } = await snapshotIndex()
     const globals = workspaceGlobals()
     const pinned = new Set(globals.pinnedSessionIds)
     const archived = new Set(globals.archivedSessionIds)
@@ -626,8 +665,11 @@ export function createEngine(host) {
         scheduleCount: schedulesOf(scheduleEntries, sessions.map((session) => session.id)).length,
       })
     }
+    const flat = await flatLeftovers()
     return {
       workspaces,
+      indexError,
+      flatLeftovers: flat,
       paths: { dshHome, sessionsRoot: await sessionsRoot(), attachments: objectsRoot() },
       limits: { maxWorkspaceBytes, maxWorkspaceLabel: humanSize(maxWorkspaceBytes) },
       counts: {
@@ -685,7 +727,7 @@ export function createEngine(host) {
   async function planExport(request) {
     const registry = host.registry()
     const persistence = host.persistence()
-    const snapshots = await snapshotIndex()
+    const { map: snapshots, error: indexError } = await snapshotIndex()
     const root = await sessionsRoot()
     const globals = workspaceGlobals()
     const pinned = new Set(globals.pinnedSessionIds)
@@ -1554,6 +1596,8 @@ export function createEngine(host) {
   return {
     paths: { dshHome, stagingRoot },
     sessionsRoot,
+    flatLeftovers,
+    repairFlatLeftovers,
     catalog,
     planExport,
     streamExport,

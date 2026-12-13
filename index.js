@@ -231,6 +231,18 @@ export function apply(ctx, config = {}) {
   })
 
   // --- import: stage an upload --------------------------------------------
+  // 清理早先版本留下的 flat 布局日志（DSH 拒绝加载它们，而且会让面板整体报错）
+  route(`${API}/repair`, async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'use POST' })
+    if (!servicesReady(res)) return
+    try {
+      const result = await engine.repairFlatLeftovers()
+      sendJson(res, 200, result)
+    } catch (error) {
+      sendJson(res, 500, { error: error?.message ?? String(error) })
+    }
+  })
+
   route(`${API}/import/inspect`, async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'use POST' })
     if (!servicesReady(res)) return

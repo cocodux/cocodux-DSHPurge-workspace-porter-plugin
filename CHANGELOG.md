@@ -1,5 +1,17 @@
 # 变更记录
 
+## [1.2.4] — 2026-12-14
+
+### 修复
+
+- **一个坏会话文件让整个面板打不开**。DSH 列举会话时，只要有一个 artifact 布局不合法
+  （例如早先版本留下的 `sessions/<projectKey>/session.v4.jsonl.zstd`），`persistence.list()`
+  就整体抛错，`catalog` 跟着失败，页面只剩一行红字加「重试」。现在 `catalog` 容错：
+  读不出来时返回 `indexError`，页面顶部提示「会话列表读不出来」，其余功能照常。
+- **新增一键清理**：`catalog` 会列出 `flatLeftovers`（sessions 根下直接躺着的日志），
+  页面顶部出现「发现无法加载的会话文件 · 清理它们」按钮，对应 `POST /api/workspace-porter/repair`。
+  不用再手动 SSH 进去 rm。
+
 ## [1.2.3] — 2026-12-14
 
 ### 修复

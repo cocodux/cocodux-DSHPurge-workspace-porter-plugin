@@ -49,6 +49,11 @@ window.__ModuleLoader__.load({
       'common.archived': '{count} archived',
       'common.reminders': '{count} reminders',
       'common.missingDir': 'Directory is missing',
+      'common.flatTitle': 'Broken session files found',
+      'common.flatBody': '{count} session log(s) sit directly under sessions/<project>/, a layout DSH refuses to load. They came from an earlier version of this plugin.',
+      'common.flatRepair': 'Clean them up',
+      'common.flatFixed': 'Removed {count} file(s).',
+      'common.indexDegraded': 'Session list is unavailable: {error}',
       'common.existsUnknown': 'Cannot read directory state ({code})',
       'common.warnings': '{count} notes',
       'common.summary': '{workspaces} workspaces · {sessions} sessions',
@@ -150,6 +155,11 @@ window.__ModuleLoader__.load({
       'common.archived': '归档 {count}',
       'common.reminders': '提醒 {count}',
       'common.missingDir': '目录不存在',
+      'common.flatTitle': '发现无法加载的会话文件',
+      'common.flatBody': '有 {count} 个会话日志直接放在 sessions/<项目>/ 下（flat 布局），DSH 拒绝加载。这是本插件早先版本留下的。',
+      'common.flatRepair': '清理它们',
+      'common.flatFixed': '已删除 {count} 个文件。',
+      'common.indexDegraded': '会话列表读不出来：{error}',
       'common.existsUnknown': '无法读取目录状态（{code}）',
       'common.warnings': '{count} 条提示',
       'common.summary': '共 {workspaces} 个工作区 · {sessions} 个会话',
@@ -1241,6 +1251,7 @@ window.__ModuleLoader__.load({
         const [tab, setTab] = React.useState('export')
         const [catalog, setCatalog] = React.useState(null)
         const [loadError, setLoadError] = React.useState('')
+        const [repairNote, setRepairNote] = React.useState('')
 
         const load = React.useCallback(async () => {
           setLoadError('')
@@ -1292,6 +1303,34 @@ window.__ModuleLoader__.load({
               }))
               : null,
           ]),
+          catalog && (catalog.flatLeftovers?.length ?? 0) > 0
+            ? h('div', { key: 'flat', className: 'wp-panel wp-flat' }, [
+              h('strong', { key: 'title' }, t('common.flatTitle')),
+              h('p', { key: 'body', className: 'wp-note' },
+                fill('common.flatBody', { count: catalog.flatLeftovers.length })),
+              h('button', {
+                key: 'fix',
+                type: 'button',
+                className: 'wp-btn',
+                onClick: async () => {
+                  try {
+                    const result = await request('/repair', { method: 'POST' })
+                    setRepairNote(fill('common.flatFixed', { count: (result?.removed ?? []).length }))
+                    load()
+                  } catch (failure) {
+                    setRepairNote(errorText(failure))
+                  }
+                },
+              }, t('common.flatRepair')),
+              repairNote ? h('p', { key: 'note', className: 'wp-note' }, repairNote) : null,
+            ])
+            : null,
+          catalog?.indexError
+            ? h('div', { key: 'degraded', className: 'wp-panel wp-flat' }, [
+              h('p', { key: 'text', className: 'wp-note' },
+                fill('common.indexDegraded', { error: catalog.indexError })),
+            ])
+            : null,
           loadError
             ? h('div', { key: 'loadError', className: 'wp-panel' }, [
               h('div', { key: 'text', className: 'wp-error' }, loadError),
