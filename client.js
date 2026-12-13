@@ -118,7 +118,7 @@ window.__ModuleLoader__.load({
       'upd.restart': 'Restart the Harness to load the new version.',
       'upd.installed': 'Installed v{version}. Restart the Harness to load it.',
       'upd.failed': 'The update did not complete.',
-      'upd.checkedAt': 'checked {when}',
+      'upd.checkedAt': 'last checked {when}',
       'upd.source': 'Releases',
       'upd.hint': 'Downloads this bundle\'s release archive and installs it into the profile with dsh plugin add.',
     }
@@ -215,7 +215,7 @@ window.__ModuleLoader__.load({
       'upd.restart': '重启 Harness 后新版本才生效。',
       'upd.installed': '已安装 v{version}，重启 Harness 后生效。',
       'upd.failed': '更新没有完成。',
-      'upd.checkedAt': '{when} 检查',
+      'upd.checkedAt': '上次检查 {when}',
       'upd.source': '发行版',
       'upd.hint': '下载本插件的发行归档，用 dsh plugin add 装进当前 profile。',
     }
@@ -273,6 +273,7 @@ window.__ModuleLoader__.load({
 .wp-updatebody p{margin:0;color:var(--dsw-alias-label-primary)}
 .wp-updateactions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .wp-updateactions a{font-size:12.5px;color:var(--dsw-alias-brand-primary)}
+.wp-when{color:var(--dsw-alias-label-secondary)}
 .wp-updateok{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary))}
 .wp-btnprimary{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
 `
@@ -1049,6 +1050,14 @@ window.__ModuleLoader__.load({
         ])
       }
 
+      /** "19:56" — good enough for "when did we last check". */
+      function clockOf(iso) {
+        const date = iso ? new Date(iso) : null
+        if (!date || Number.isNaN(date.getTime())) return '—'
+        const pad = (value) => String(value).padStart(2, '0')
+        return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+      }
+
       function UpdateBar() {
         const [phase, setPhase] = React.useState('idle')
         const [info, setInfo] = React.useState(null)
@@ -1108,10 +1117,15 @@ window.__ModuleLoader__.load({
               current ? `v${current}` : '…'),
           ]),
           h('div', { key: 'body', className: 'wp-updatebody' }, [
-            h('p', { key: 'state' },
+            h('p', { key: 'state' }, [
               hasUpdate && latest
                 ? fill('upd.available', { latest })
-                : (current && !error ? t('upd.upToDate') : (error ? t('upd.failed') : '…'))),
+                : (current && !error ? t('upd.upToDate') : (error ? t('upd.failed') : '…')),
+              info?.checkedAt
+                ? h('span', { key: 'when', className: 'wp-when' },
+                    ` · ${fill('upd.checkedAt', { when: clockOf(info.checkedAt) })}`)
+                : null,
+            ]),
             error ? h('p', { key: 'err', className: 'wp-error' }, String(error)) : null,
             result?.ok
               ? h('p', { key: 'ok', className: 'wp-updateok' }, `${fill('upd.installed', { version: result.installed })} ${t('upd.restart')}`)
