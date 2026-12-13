@@ -48,6 +48,7 @@ jobs:
               const covered = files.some((entry) =>
                 entry === f
                 || (entry.endsWith("/*") && f.startsWith(entry.slice(0, -1)))
+                || (entry === "locale/*.json" && f.startsWith("locale/") && f.endsWith(".json"))
                 || (entry === "docs" && f.startsWith("docs/")))
               if (!covered) { console.error(f + " not covered by files"); process.exit(1) }
             }
