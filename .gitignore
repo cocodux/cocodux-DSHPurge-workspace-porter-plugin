@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.tgz
+*.tar.gz
+.DS_Store
+*.log
+dsh-home/
+.dsh/
+sessions/
+attachments/
+.credentials.yaml
+.env
+.env.*

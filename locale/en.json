@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Workspace porter",
+    "description": "Moves whole workspaces between machines or keeps them as a backup, memory included. Export writes one .tar.gz holding the workspaces you tick: session logs, pins, archived sessions, referenced attachments and, if you ask for it, the working-directory files. Import uploads such an archive, lists the workspaces inside it, and restores only the ones you tick: it recreates a missing directory, drops the logs into the session store, reattaches every session to its workspace, restores pins and archives, and copies attachments back. Each workspace is capped at 5 GB. The page is the Workspace porter entry in the left sidebar; sessions keep running while an archive streams. Scheduled reminders that target a restored session are re-armed; a reminder that creates a new session is not.",
+    "detail": "docs/DETAIL.md"
+  }
+}

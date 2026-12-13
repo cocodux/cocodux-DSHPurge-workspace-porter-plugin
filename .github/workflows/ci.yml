@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.x', '24.x']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: syntax
+        run: |
+          set -euo pipefail
+          for file in index.js engine.js client.js; do
+            node --check "$file"
+            echo "ok $file"
+          done
+
+      - name: manifest covers every runtime file
+        run: |
+          node -e '
+            const { readFileSync, existsSync } = require("node:fs")
+            const pkg = JSON.parse(readFileSync("package.json", "utf8"))
+            const files = pkg.files ?? []
+            const required = [pkg.main, "engine.js", "client.js", "cordis.patch.yml",
+              "locale/en.json", "locale/zh.json", "icon.svg", "README.md",
+              "docs/DETAIL.md", "docs/DETAIL.zh.md", "LICENSE"].filter(Boolean)
+            const missing = required.filter((f) => !existsSync(f))
+            if (missing.length) { console.error("missing: " + missing.join(", ")); process.exit(1) }
+            for (const f of required) {
+              const covered = files.some((entry) =>
+                entry === f
+                || (entry.endsWith("/*") && f.startsWith(entry.slice(0, -1)))
+                || (entry === "docs" && f.startsWith("docs/")))
+              if (!covered) { console.error(f + " not covered by files"); process.exit(1) }
+            }
+            console.log("manifest ok")
+          '
+
+      - name: engine harness (49 offline assertions)
+        run: node tests/porter-test.mjs
+
+      - name: pack dry-run
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > /tmp/pack.json
+          node -e '
+            const doc = JSON.parse(require("node:fs").readFileSync("/tmp/pack.json", "utf8"))
+            const entry = doc[0]
+            console.log(entry.name + "-" + entry.version + ".tgz carries " + entry.entryCount + " entries, " + entry.size + " bytes packed")
+            if (!entry.files.some((f) => f.path === "index.js")) process.exit(1)
+            if (!entry.files.some((f) => f.path === "client.js")) process.exit(1)
+            if (!entry.files.some((f) => f.path === "engine.js")) process.exit(1)
+          '
+
+      - name: build the installable tarball
+        run: npm pack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarball-node-${{ matrix.node }}
+          path: '*.tgz'
+          if-no-files-found: error
