@@ -35,13 +35,13 @@ check('localVersion reads the manifest', (await localVersion()) === VERSION, `v$
 // ---- release metadata -------------------------------------------------------
 const release = (over = {}) => ({
   tag_name: 'v9.9.9',
-  html_url: 'https://github.com/cocodux/dsh-workspace-porter/releases/tag/v9.9.9',
+  html_url: 'https://github.com/cocodux/cocodux-DSHPurge-workspace-porter-plugin/releases/tag/v9.9.9',
   published_at: '2026-12-14T00:00:00Z',
   body: 'notes',
   assets: [
     {
       name: 'dsh-workspace-porter-9.9.9.tgz',
-      browser_download_url: 'https://github.com/cocodux/dsh-workspace-porter/releases/download/v9.9.9/dsh-workspace-porter-9.9.9.tgz',
+      browser_download_url: 'https://github.com/cocodux/cocodux-DSHPurge-workspace-porter-plugin/releases/download/v9.9.9/dsh-workspace-porter-9.9.9.tgz',
       size: 1024,
     },
   ],
