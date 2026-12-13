@@ -31,7 +31,9 @@ jobs:
           for file in index.js client.js update.js; do node --check "$file"; done
 
       - name: offline checks
-        run: node tests/update-test.mjs
+        run: |
+          node tests/update-test.mjs
+          node tests/ui-helpers-test.mjs
 
       - name: pack
         run: npm pack

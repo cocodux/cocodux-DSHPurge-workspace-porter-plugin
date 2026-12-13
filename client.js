@@ -378,6 +378,15 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** Replace {placeholders} in a localized string. */
+      const fill = (key, values = {}) => {
+        let text = t(key)
+        for (const [name, value] of Object.entries(values)) {
+          text = text.replaceAll(`{${name}}`, () => String(value))
+        }
+        return text
+      }
+
       /** Fill {name} placeholders; a function replacement keeps `$&` literal. */
       const count = (key, values = {}) => {
         let text = t(key)

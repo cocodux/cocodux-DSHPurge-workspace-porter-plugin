@@ -33,6 +33,9 @@ jobs:
       - name: update path checks
         run: node tests/update-test.mjs
 
+      - name: client helper definitions
+        run: node tests/ui-helpers-test.mjs
+
       - name: manifest covers every runtime file
         run: |
           node -e '
