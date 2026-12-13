@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-porter",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Import and export whole DeepSeek Harness workspaces with their memory: session logs, pins, archives, attachments and optional working-directory files, in one portable archive.",
   "type": "module",
   "main": "index.js",
@@ -12,16 +12,17 @@
     "./icon": "./icon.svg"
   },
   "files": [
-    "index.js",
-    "engine.js",
+    "CHANGELOG.md",
+    "LICENSE",
+    "README.md",
     "client.js",
     "cordis.patch.yml",
-    "locale/*.json",
     "docs",
+    "engine.js",
     "icon.svg",
-    "README.md",
-    "CHANGELOG.md",
-    "LICENSE"
+    "index.js",
+    "locale/*.json",
+    "update.js"
   ],
   "dsh": {
     "bundle": {
@@ -43,6 +44,7 @@
   },
   "scripts": {
     "test": "node tests/porter-test.mjs",
+    "test:update": "node tests/update-test.mjs",
     "test:real": "node tests/porter-real.mjs"
   },
   "repository": {

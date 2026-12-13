@@ -107,6 +107,20 @@ window.__ModuleLoader__.load({
       'err.badPath': 'The archive carries a workspace without an absolute path.',
       'err.network': 'The request did not complete. Check the connection and try again.',
       'err.generic': 'The operation did not finish. Try again.',
+      'upd.title': 'Version and updates',
+      'upd.current': 'Installed',
+      'upd.check': 'Check for updates',
+      'upd.checking': 'Checking…',
+      'upd.upToDate': 'Up to date',
+      'upd.available': 'v{latest} is available',
+      'upd.apply': 'Update to v{latest}',
+      'upd.applying': 'Downloading and installing…',
+      'upd.restart': 'Restart the Harness to load the new version.',
+      'upd.installed': 'Installed v{version}. Restart the Harness to load it.',
+      'upd.failed': 'The update did not complete.',
+      'upd.checkedAt': 'checked {when}',
+      'upd.source': 'Releases',
+      'upd.hint': 'Downloads this bundle\'s release archive and installs it into the profile with dsh plugin add.',
     }
 
     const zh = {
@@ -190,6 +204,20 @@ window.__ModuleLoader__.load({
       'err.badPath': '压缩包里的某个工作区没有绝对路径。',
       'err.network': '请求没有完成，请检查连接后重试。',
       'err.generic': '操作未完成，请重试。',
+      'upd.title': '版本与更新',
+      'upd.current': '已安装',
+      'upd.check': '检查更新',
+      'upd.checking': '检查中…',
+      'upd.upToDate': '已是最新',
+      'upd.available': '有新版 v{latest}',
+      'upd.apply': '更新到 v{latest}',
+      'upd.applying': '正在下载并安装…',
+      'upd.restart': '重启 Harness 后新版本才生效。',
+      'upd.installed': '已安装 v{version}，重启 Harness 后生效。',
+      'upd.failed': '更新没有完成。',
+      'upd.checkedAt': '{when} 检查',
+      'upd.source': '发行版',
+      'upd.hint': '下载本插件的发行归档，用 dsh plugin add 装进当前 profile。',
     }
 
     const css = `
@@ -240,6 +268,13 @@ window.__ModuleLoader__.load({
 .wp-result{border:.5px solid var(--dsw-alias-border-l2);border-radius:9px;padding:10px 12px;background:var(--dsw-alias-bg-layer-1)}
 .wp-result ul{margin:6px 0 0;padding-left:18px;color:var(--dsw-alias-label-secondary);font-size:12px}
 .wp-hidden{display:none}
+.wp-update{display:flex;flex-direction:column;gap:8px}
+.wp-updatebody{display:flex;flex-direction:column;gap:8px;font-size:12.5px;min-width:0}
+.wp-updatebody p{margin:0;color:var(--dsw-alias-label-primary)}
+.wp-updateactions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.wp-updateactions a{font-size:12.5px;color:var(--dsw-alias-brand-primary)}
+.wp-updateok{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary))}
+.wp-btnprimary{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
 `
 
     function formatBytes(bytes) {
@@ -1014,6 +1049,101 @@ window.__ModuleLoader__.load({
         ])
       }
 
+      function UpdateBar() {
+        const [phase, setPhase] = React.useState('idle')
+        const [info, setInfo] = React.useState(null)
+        const [error, setError] = React.useState(null)
+        const [result, setResult] = React.useState(null)
+
+        async function load(force) {
+          setPhase('checking')
+          setError(null)
+          try {
+            const body = await request(`/update/check${force ? '?force=1' : ''}`)
+            setInfo(body)
+            if (body?.error) setError(body.error)
+          } catch (failure) {
+            setError(failure?.message || t('upd.failed'))
+          } finally {
+            setPhase('idle')
+          }
+        }
+
+        React.useEffect(() => { void load(false) }, [])
+
+        async function apply() {
+          setPhase('applying')
+          setError(null)
+          setResult(null)
+          try {
+            const response = await fetch(`${API}/update/apply`, {
+              method: 'POST',
+              headers: { accept: 'application/json' },
+              credentials: 'same-origin',
+              body: '{}',
+            })
+            const body = await response.json().catch(() => null)
+            if (!response.ok || !body?.ok) {
+              setError(body?.error || `HTTP ${response.status}`)
+              setResult(body ?? null)
+            } else {
+              setResult(body)
+            }
+          } catch (failure) {
+            setError(failure?.message || t('upd.failed'))
+          } finally {
+            setPhase('idle')
+          }
+        }
+
+        const current = info?.current ?? null
+        const latest = info?.latest ?? null
+        const hasUpdate = info?.hasUpdate === true
+        const busy = phase === 'checking' || phase === 'applying'
+
+        return h('section', { className: 'wp-panel wp-update' }, [
+          h('div', { key: 'head', className: 'wp-panelhead' }, [
+            h('h2', { key: 'title' }, t('upd.title')),
+            h('span', { key: 'version', className: 'wp-pill', title: t('upd.current') },
+              current ? `v${current}` : '…'),
+          ]),
+          h('div', { key: 'body', className: 'wp-updatebody' }, [
+            h('p', { key: 'state' },
+              hasUpdate && latest
+                ? fill('upd.available', { latest })
+                : (current && !error ? t('upd.upToDate') : (error ? t('upd.failed') : '…'))),
+            error ? h('p', { key: 'err', className: 'wp-error' }, String(error)) : null,
+            result?.ok
+              ? h('p', { key: 'ok', className: 'wp-updateok' }, `${fill('upd.installed', { version: result.installed })} ${t('upd.restart')}`)
+              : null,
+            h('div', { key: 'actions', className: 'wp-updateactions' }, [
+              h('button', {
+                key: 'check',
+                type: 'button',
+                className: 'wp-btn',
+                disabled: busy,
+                onClick: () => { void load(true) },
+              }, phase === 'checking' ? t('upd.checking') : t('upd.check')),
+              hasUpdate
+                ? h('button', {
+                    key: 'apply',
+                    type: 'button',
+                    className: 'wp-btn wp-btnprimary',
+                    disabled: busy,
+                    onClick: () => { void apply() },
+                  }, phase === 'applying' ? t('upd.applying') : fill('upd.apply', { latest }))
+                : null,
+              h('a', {
+                key: 'source',
+                href: 'https://github.com/cocodux/dsh-workspace-porter/releases',
+                target: '_blank',
+                rel: 'noreferrer noopener',
+              }, t('upd.source')),
+            ]),
+          ]),
+        ])
+      }
+
       function PorterPage() {
         useLocaleTick()
         const [tab, setTab] = React.useState('export')
@@ -1087,6 +1217,7 @@ window.__ModuleLoader__.load({
             ? h('div', { key: 'import', className: tab === 'import' ? undefined : 'wp-hidden' },
               h(ImportPanel, { catalog, onRefresh: load }))
             : null,
+          h(UpdateBar, { key: 'update' }),
         ]))
       }
 

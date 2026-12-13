@@ -18,6 +18,7 @@ import fsp from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createEngine, DEFAULT_MAX_WORKSPACE_BYTES } from './engine.js'
+import { applyUpdate, checkUpdate, localVersion, REPOSITORY } from './update.js'
 
 export const name = 'workspace-porter'
 export const inject = ['webServer']
@@ -320,6 +321,53 @@ export function apply(ctx, config = {}) {
     staged.delete(body.stagingId)
     await engine.discardStaged(body.stagingId).catch(() => {})
     sendJson(res, 200, { discarded: body.stagingId })
+  })
+
+  // ---- version and online update ------------------------------------------
+  // Nothing here runs unless the page asks: no timer, no background request.
+  let updateBusy = false
+  let installedVersion = null
+  void localVersion().then((value) => { installedVersion = value }).catch(() => {})
+
+  route(`${API}/version`, (req, res) => {
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'use GET' })
+    sendJson(res, 200, {
+      name: 'dsh-workspace-porter',
+      version: installedVersion,
+      repository: REPOSITORY,
+      releasePage: `https://github.com/${REPOSITORY}/releases`,
+      profile: process.env.DSH_PROFILE || null,
+      node: process.version,
+      busy: updateBusy,
+    })
+  })
+
+  route(`${API}/update/check`, async (req, res) => {
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'use GET' })
+    const force = /(?:^|[?&])force=1(?:&|$)/.test(req.url ?? '')
+    try {
+      sendJson(res, 200, await checkUpdate({ force }))
+    } catch (error) {
+      sendJson(res, 500, { error: error?.message ?? String(error) })
+    }
+  })
+
+  route(`${API}/update/apply`, async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'use POST' })
+    if (!String(req.headers?.accept ?? '').includes('application/json')) {
+      return sendJson(res, 400, { error: 'send accept: application/json' })
+    }
+    if (updateBusy) return sendJson(res, 409, { error: 'an update is already running' })
+    updateBusy = true
+    try {
+      const result = await applyUpdate({})
+      sendJson(res, result.ok ? 200 : 500, result)
+      if (result.ok) ctx.logger?.info?.(`workspace-porter: installed v${result.installed}; restart to load it`)
+    } catch (error) {
+      sendJson(res, 500, { error: error?.message ?? String(error) })
+    } finally {
+      updateBusy = false
+    }
   })
 
   if (typeof ctx.effect === 'function') {
