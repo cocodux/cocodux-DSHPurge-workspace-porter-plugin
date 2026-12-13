@@ -100,6 +100,55 @@ check('network failure becomes an error field', typeof offline.error === 'string
 const http500 = await checkUpdate({ fetchImpl: stub({}, { status: 500 }), force: true })
 check('http failure becomes an error field', String(http500.error).includes('500'))
 
+// ---- anonymous quota exhausted: fall back to the redirect -------------------
+const redirectFetch = (tag) => async (url, init) => {
+  const text = String(url)
+  if (text.includes('api.github.com')) {
+    return {
+      ok: false,
+      status: 403,
+      json: async () => ({}),
+      headers: { get: (key) => (key === 'x-ratelimit-remaining' ? '0' : key === 'x-ratelimit-reset' ? '1700000000' : null) },
+    }
+  }
+  if (text.endsWith('/releases/latest')) {
+    return { status: 302, headers: { get: (key) => (key === 'location' ? `https://github.com/cocodux/cocodux-DSHPurge-workspace-porter-plugin/releases/tag/${tag}` : null) } }
+  }
+  if (text.includes('/releases/download/')) return { status: 302, headers: { get: () => null } }
+  throw new Error(`unexpected fetch: ${text}`)
+}
+
+const viaRedirect = await checkUpdate({ fetchImpl: redirectFetch('v9.9.9'), force: true })
+check('API 403 falls back to the release redirect', viaRedirect.source === 'redirect' && viaRedirect.latest === '9.9.9', `${viaRedirect.current} -> ${viaRedirect.latest}`)
+check('fallback marks a newer version', viaRedirect.hasUpdate === true)
+check('fallback builds the asset url', String(viaRedirect.asset?.url ?? '').endsWith('/releases/download/v9.9.9/dsh-workspace-porter-9.9.9.tgz'))
+check('fallback keeps the API error as the reason', /403/.test(String(viaRedirect.fallbackReason)))
+
+const sameViaRedirect = await checkUpdate({ fetchImpl: redirectFetch(`v${VERSION}`), force: true })
+check('fallback reports no update when equal', sameViaRedirect.hasUpdate === false, `v${sameViaRedirect.latest}`)
+
+const bothFail = await checkUpdate({
+  fetchImpl: async (url) => {
+    if (String(url).includes('api.github.com')) return { ok: false, status: 403, json: async () => ({}), headers: { get: () => null } }
+    throw new Error('redirect blocked')
+  },
+  force: true,
+})
+check('both paths failing becomes one error', typeof bothFail.error === 'string' && /重定向/.test(bothFail.error), bothFail.error)
+
+// ---- token is used when the environment provides one ----------------------
+let seenHeaders = null
+process.env.GH_TOKEN = 'ghp_test_token_value'
+await checkUpdate({
+  fetchImpl: async (url, init) => {
+    seenHeaders = init?.headers ?? {}
+    return stub(release())(url, init)
+  },
+  force: true,
+})
+delete process.env.GH_TOKEN
+check('a token from the environment is sent', String(seenHeaders?.authorization ?? '').startsWith('Bearer '))
+
 // ---- install path (failure branches only) ----------------------------------
 const home = join(tmpdir(), 'dsh-update-test-home')
 await fsp.rm(home, { recursive: true, force: true })

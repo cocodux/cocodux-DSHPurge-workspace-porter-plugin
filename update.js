@@ -84,6 +84,57 @@ function pickAsset(release) {
  * Never throws: a network or metadata problem comes back as `{ error }` so the
  * page can show it without breaking the rest of the bundle.
  */
+/** 403 时只说明额度用完；把响应头里的配额信息读出来给用户看。 */
+function rateLimitNote(response) {
+  const remaining = response?.headers?.get?.('x-ratelimit-remaining')
+  const reset = response?.headers?.get?.('x-ratelimit-reset')
+  if (remaining !== '0') return ''
+  if (!reset) return '（匿名配额已用完）'
+  const at = new Date(Number(reset) * 1000)
+  return `（匿名配额已用完，${at.toISOString().slice(11, 16)}Z 重置）`
+}
+
+/**
+ * 不经过 API 的版本查找：`releases/latest` 会 302 到 `releases/tag/<tag>`。
+ * 匿名 API 只有 60 次/小时，而这条路径不占那 60 次。
+ */
+export async function latestByRedirect({ fetchImpl = globalThis.fetch, timeoutMs = NET_TIMEOUT_MS } = {}) {
+  const response = await fetchImpl(`https://github.com/${REPOSITORY}/releases/latest`, {
+    redirect: 'manual',
+    headers: { 'user-agent': `${PACKAGE_NAME} release probe` },
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  const location = String(response.headers?.get?.('location') ?? '')
+  const match = /\/releases\/tag\/([^/?#]+)/.exec(location)
+  if (!match) throw new Error(`releases/latest 没有跳到 tag（HTTP ${response.status}）`)
+  const tag = decodeURIComponent(match[1])
+  const latest = tag.replace(/^v/, '')
+  if (!/^\d+\.\d+\.\d+/.test(latest)) throw new Error(`重定向里的版本号不可用：${tag}`)
+
+  const assetName = `${PACKAGE_NAME}-${latest}.tgz`
+  const assetUrl = `https://github.com/${REPOSITORY}/releases/download/${tag}/${assetName}`
+  let installable = false
+  try {
+    const head = await fetchImpl(assetUrl, {
+      method: 'HEAD',
+      redirect: 'manual',
+      headers: { 'user-agent': `${PACKAGE_NAME} release probe` },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    installable = head.status === 200 || (head.status >= 300 && head.status < 400)
+  } catch {
+    // 资产探测失败就当作不可装，页面仍显示版本
+  }
+
+  return {
+    latest,
+    tag,
+    asset: installable ? { name: assetName, url: assetUrl, size: 0 } : null,
+    installable,
+    pageUrl: `https://github.com/${REPOSITORY}/releases/tag/${tag}`,
+  }
+}
+
 export async function checkUpdate({ fetchImpl = globalThis.fetch, force = false } = {}) {
   const current = await localVersion()
   const now = Date.now()
@@ -92,16 +143,22 @@ export async function checkUpdate({ fetchImpl = globalThis.fetch, force = false 
   }
 
   const url = `https://api.github.com/repos/${REPOSITORY}/releases/latest`
+  const headers = {
+    accept: 'application/vnd.github+json',
+    'user-agent': `${PACKAGE_NAME}/${current}`,
+  }
+  // 配置了 token 就用它：认证请求是 5000 次/小时，匿名只有 60 次。
+  const token = String(process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '').trim()
+  if (token) headers.authorization = `Bearer ${token}`
+
   let value
+  let apiError = ''
   try {
     const response = await fetchImpl(url, {
-      headers: {
-        accept: 'application/vnd.github+json',
-        'user-agent': `${PACKAGE_NAME}/${current}`,
-      },
+      headers,
       signal: AbortSignal.timeout(NET_TIMEOUT_MS),
     })
-    if (!response.ok) throw new Error(`GitHub API ${response.status}`)
+    if (!response.ok) throw new Error(`GitHub API ${response.status}${response.status === 403 ? rateLimitNote(response) : ''}`)
     const release = await response.json()
     const latest = String(release.tag_name ?? '').replace(/^v/, '')
     if (!/^\d+\.\d+\.\d+/.test(latest)) throw new Error('发行版没有可用的版本号')
@@ -115,15 +172,38 @@ export async function checkUpdate({ fetchImpl = globalThis.fetch, force = false 
       notes: String(release.body ?? '').slice(0, 4000),
       asset,
       installable: Boolean(asset),
+      source: 'api',
       checkedAt: new Date(now).toISOString(),
     }
   } catch (error) {
-    value = {
-      current,
-      latest: null,
-      hasUpdate: null,
-      error: error?.name === 'TimeoutError' ? '检查超时（8 秒）' : String(error?.message ?? error),
-      checkedAt: new Date(now).toISOString(),
+    apiError = error?.name === 'TimeoutError' ? 'API 检查超时（8 秒）' : String(error?.message ?? error)
+  }
+
+  if (!value) {
+    // API 不可用（最常见就是匿名配额用完）：改用 releases/latest 的重定向。
+    try {
+      const fallback = await latestByRedirect({ fetchImpl })
+      value = {
+        current,
+        latest: fallback.latest,
+        hasUpdate: compareVersions(fallback.latest, current) > 0,
+        pageUrl: fallback.pageUrl,
+        publishedAt: null,
+        notes: '',
+        asset: fallback.asset,
+        installable: fallback.installable,
+        source: 'redirect',
+        fallbackReason: apiError,
+        checkedAt: new Date(now).toISOString(),
+      }
+    } catch (fallbackError) {
+      value = {
+        current,
+        latest: null,
+        hasUpdate: null,
+        error: `${apiError}；改用 releases 重定向也失败：${fallbackError?.message ?? fallbackError}`,
+        checkedAt: new Date(now).toISOString(),
+      }
     }
   }
 

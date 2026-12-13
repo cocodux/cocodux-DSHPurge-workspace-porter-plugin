@@ -59,6 +59,10 @@ node -e '
 - 资产地址必须是 `https://github.com/dsh-workspace-porter/releases/download/…`，别的域名或别的仓库一律拒装；
 - 安装只跑一条固定命令，不拼 shell，不碰 profile 文件。
 
+**API 限额怎么办**：GitHub 匿名 API 只有 60 次/小时。用完时插件自动改用
+`https://github.com/<repo>/releases/latest` 的 302 重定向（不占配额）确定版本，再按命名规则构造
+资产地址探测。想走认证额度（5000 次/小时），把 `GH_TOKEN` 放进 Host 环境即可。
+
 页面之外也能更新：
 
 ```bash
